@@ -4069,11 +4069,11 @@ class FormulaAssetTests(unittest.TestCase):
             "FALLBACK — only if the root has NO `gc.source_anchor_id`",
             "gc.synthetic_kind=drain-unit-convoy",
             "gc.drain_member_id",
-            "Read `work_dir` from the source anchor",
+            "Read the worktree with this command, not by eye",
             "close only `<source-anchor-id>`",
-            "handle both an object and a",
+            "unwrap before reading metadata",
             "`gc.work_dir` is the launcher rig",
-            "points at a worktree without the",
+            "gc.failure_class=worktree_unavailable",
             "gc bd show <source-anchor-id> --json",
             "status=closed",
             "gc.outcome=pass",
@@ -4182,7 +4182,14 @@ class FormulaAssetTests(unittest.TestCase):
                 self.assertIn("FALLBACK — only if the root has NO `gc.source_anchor_id`", text)
                 self.assertIn("gc.synthetic_kind=drain-unit-convoy", text)
                 self.assertIn("gc.drain_member_id", text)
-                self.assertIn("read `work_dir` from that convoy", text)
+                # do-work reads the convoy through the same status-checked command
+                # (gp-r7jyql); the superpowers closes keep the prose read.
+                convoy_read = (
+                    "runs the same read for that convoy id"
+                    if name == "do-work"
+                    else "read `work_dir` from that convoy"
+                )
+                self.assertIn(convoy_read, text)
                 self.assertIn("still close the member", text)
         self.assertIn("superpowers-development-item` lane, which has no `prepare-worktree`", sp_closes["superpowers-development-item"])
         self.assertIn("read `work_dir` from that convoy instead", implement)
