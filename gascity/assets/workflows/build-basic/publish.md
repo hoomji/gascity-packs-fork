@@ -58,8 +58,14 @@ git -C "$WORKTREE" diff --cached --quiet || git -C "$WORKTREE" commit -m "<what 
    `git ls-remote origin <branch>` equals the local head.
 5. With `open_pr=true`, open one PR for the publish branch against the base
    named under "PR base" below (`gh pr create --base <base> --head <branch>`),
-   with a title and body drawn from the final report. If a PR for that head
-   already exists, reuse it.
+   with a title and body drawn from the final report. `gh pr create --body`
+   skips the repository's PR template, so apply it yourself: when the
+   worktree has `.github/pull_request_template.md` (or
+   `.github/PULL_REQUEST_TEMPLATE.md`), the body is that template with every
+   section filled from the final report and `git diff --stat <base>...HEAD`
+   (the whole diff, not the last commit), its headings and checklist kept,
+   its HTML comments removed, and a line that does not apply left unticked;
+   pass it with `--body-file`. If a PR for that head already exists, reuse it.
 6. Record `gc.publish_outcome=published`, `gc.publish_branch=<branch>`,
    `gc.publish_head=<full sha>` and, when a PR exists, `gc.pr=<PR url>` on both
    your claimed step bead and the workflow root, then close with
