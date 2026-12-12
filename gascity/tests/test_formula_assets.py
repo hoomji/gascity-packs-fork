@@ -2111,6 +2111,29 @@ class FormulaAssetTests(unittest.TestCase):
             with self.subTest(step="decompose", fragment=fragment):
                 self.assertIn(fragment, decompose_description)
 
+    def test_build_basic_publish_steps_start_from_the_claimed_root(self) -> None:
+        # ci-6g8gxjo: two publisher sessions were each served the other root's
+        # publish step, kept the worktree of the root they had just run the
+        # fixers for, and one closed the other root's PR and deleted its branch.
+        root = pathlib.Path(__file__).resolve().parents[1]
+        workflow = root / "assets" / "workflows" / "build-basic"
+        publish = " ".join((workflow / "publish.md").read_text(encoding="utf-8").split())
+        fixers = " ".join((workflow / "pre-publish-fixers.md").read_text(encoding="utf-8").split())
+        rule = "every claim starts from the claimed step's `gc.root_bead_id`, also when this session served another workflow earlier"
+        self.assertIn(rule, publish.lower().replace("own root only: ", ""))
+        self.assertIn(rule, fixers.lower())
+        # The rule is read before the numbered procedure, and it fails closed.
+        self.assertLess(publish.index("Own root only"), publish.index("Publish procedure when publishing is enabled"))
+        own = publish[publish.index("Own root only") : publish.index("Publish procedure when publishing is enabled")]
+        for fragment in (
+            "gc.publish_outcome=failed",
+            "is not an implementation worktree of root",
+            "gc.outcome=fail",
+            "never closes a PR and never deletes a remote branch",
+        ):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, own)
+
     def test_build_basic_publish_steps_resolve_implementation_convoy_first(self) -> None:
         root = pathlib.Path(__file__).resolve().parents[1]
         workflow = root / "assets" / "workflows" / "build-basic"

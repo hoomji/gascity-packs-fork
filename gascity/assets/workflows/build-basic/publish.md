@@ -19,6 +19,19 @@ mode, and never close this step unpublished because a final report lists a human
 approval as the next action or because no publish script exists under
 `assets/scripts`: there is none, and this prompt is the publish procedure.
 
+Own root only: every claim starts from the claimed step's `gc.root_bead_id`,
+also when this session served another workflow earlier. A publisher that ran a
+different root's pre-publish fixers is still standing in that root's worktree,
+and nothing there belongs to this step. Before any `git` or `gh` call, resolve
+the implementation worktrees in step 1 and check that the directory you work in
+is one of them and that the branch you push is the branch of one of them (or the
+branch you assembled from them in step 3). When it is not, publish nothing:
+record `gc.publish_outcome=failed` with `gc.publish_error=worktree <path> is not
+an implementation worktree of root <root id>` and close with `gc.outcome=fail`.
+A publish step never closes a PR and never deletes a remote branch. A PR or a
+branch that turns out to belong to another root stays as it is: name it in
+`gc.publish_error` and fail this step.
+
 Publish procedure when publishing is enabled:
 
 1. Read `gc.root_bead_id` from your claimed step bead, then the workflow root.

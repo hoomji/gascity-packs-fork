@@ -2,6 +2,8 @@ Run the rig's mechanical fixers in every implementation worktree after the build
 
 If push is not `true` and open_pr is not `true`, run nothing: record `gc.pre_publish_outcome=noop` and close with reason `NOOP pre-publish fixers disabled (push=false open_pr=false)`. Fixers exist to make the push clean; with no push and no PR there is nothing to fix.
 
+Every claim starts from the claimed step's `gc.root_bead_id`, also when this session served another workflow earlier: never reuse a worktree, a root id or a branch from a step you closed before this claim.
+
 Otherwise resolve the implementation worktrees from the implementation convoy (the same members `prepare-shared-worktree` stamped):
 
 1. Read `gc.root_bead_id` from your claimed step bead; read that workflow root. If `gc bd show --json` returns a one-element list, unwrap the first element before reading metadata.
