@@ -316,6 +316,19 @@ if [ -z "$VERDICT" ]; then
 fi
 
 if is_approved "$VERDICT"; then
+  # The owner's approval stands only while no named review lane of this
+  # attempt still says otherwise. The apply lane closes a fix pass with
+  # `done` when it means "fixes applied", though its lanes reviewed the code
+  # from before those fixes: the loop then ended with no re-review, and the
+  # finalize step refused the run as not approved. A lane verdict here is a
+  # reading of this attempt, so a non-approving one means the fixed code has
+  # not been reviewed yet.
+  case "$LANE_STATUS" in
+    iterate:*)
+      echo "Implementation review needs another iteration: owner verdict \"$VERDICT\" follows a fix pass, lanes of this attempt not approved (${LANE_STATUS#iterate: })"
+      exit 1
+      ;;
+  esac
   echo "Implementation review approved"
   exit 0
 fi

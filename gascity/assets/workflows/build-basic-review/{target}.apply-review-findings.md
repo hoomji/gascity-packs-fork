@@ -37,8 +37,11 @@ publish step, which publishes commits, so a pass with a dirty worktree is not
 `code_review.verdict=done`.
 
 Set `code_review.verdict=done` only when acceptance, test evidence, and
-simplicity all approve after this pass. Set `code_review.verdict=iterate` when
-required fixes remain.
+simplicity all approved in this iteration and you changed nothing. If you
+applied any fix in this pass, set `code_review.verdict=iterate`: the lanes
+reviewed the code from before your fix, and the next iteration reviews the
+fixed code. `done` after a fix pass is refused by the loop's check. Set
+`code_review.verdict=iterate` also when required fixes remain.
 
 Always close with `gc.outcome=pass`,
 `code_review.verdict=done|iterate`,
@@ -57,6 +60,9 @@ gc bd update "$CLAIMED_BEAD_ID" \
   --set-metadata 'code_review.output_path=<starter review summary path>'
 gc bd close "$CLAIMED_BEAD_ID" --reason 'Build-basic starter review approved.'
 ```
+
+After a fix pass the same shape carries `code_review.verdict=iterate` and a
+close reason naming the fixes applied.
 
 Do not invoke provider-native subagents. This starter factory graph lane is the
 fix delegation mechanism.

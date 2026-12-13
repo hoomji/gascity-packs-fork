@@ -6527,6 +6527,57 @@ description = "Override sink that writes the base triage report contract."
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("needs another iteration: iterate", result.stdout)
 
+    def test_implementation_review_check_rejects_owner_done_after_a_fix_pass(self) -> None:
+        """An owner `done` cannot end the loop while a named lane says iterate.
+
+        The build-basic apply lane closed a fix pass with `done` meaning
+        "fixes applied" (roots gcg-17488897 and gcg-17494017, 2026-12-13): the
+        lanes of that attempt had reviewed the code from before the fix, the
+        loop ended with no re-review, and finalize refused the run. The lanes'
+        own keys are this attempt's reading, so the fixed code is unreviewed.
+        """
+        show_json = json.dumps(
+            [{"id": "loop", "metadata": {"gc.root_bead_id": "root", "gc.attempt": "1"}}]
+        )
+
+        def lanes(acceptance: str, test_evidence: str, simplicity: str) -> str:
+            def bead(bead_id: str, key: str, value: str) -> dict:
+                return {
+                    "id": bead_id,
+                    "updated_at": "2026-12-13T01:00:00Z",
+                    "metadata": {"gc.root_bead_id": "root", "gc.attempt": "1", key: value},
+                }
+
+            return json.dumps(
+                [
+                    bead("a-acceptance", "code_review.acceptance_verdict", acceptance),
+                    bead("b-evidence", "code_review.test_evidence_verdict", test_evidence),
+                    bead("c-simplicity", "code_review.simplicity_verdict", simplicity),
+                    {
+                        "id": "d-apply",
+                        "updated_at": "2026-12-13T02:00:00Z",
+                        "metadata": {
+                            "gc.root_bead_id": "root",
+                            "gc.attempt": "1",
+                            "code_review.verdict": "done",
+                        },
+                    },
+                ]
+            )
+
+        fixed = self._run_implementation_review_check(
+            show_json=show_json, list_json=lanes("iterate", "iterate", "approve")
+        )
+        self.assertNotEqual(fixed.returncode, 0, fixed.stdout + fixed.stderr)
+        self.assertIn("needs another iteration", fixed.stdout)
+        self.assertIn("acceptance=iterate", fixed.stdout)
+
+        clean = self._run_implementation_review_check(
+            show_json=show_json, list_json=lanes("approve", "approve", "approve")
+        )
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertIn("Implementation review approved", clean.stdout)
+
     def test_implementation_review_check_never_starves_a_molecule_with_a_verdict(self) -> None:
         """Narrowing to owners may never empty the candidate set.
 
