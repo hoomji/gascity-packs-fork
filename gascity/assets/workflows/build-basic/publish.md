@@ -40,8 +40,11 @@ Publish procedure when publishing is enabled:
    use `gc.input_convoy_id` only when that key is absent or empty (a separate
    drain restores `gc.input_convoy_id` to the launch convoy, ci-p15n, so by
    publish time it names the source bead's convoy, not the drain convoy).
-   Read the members from `gc convoy status <convoy-id> --json` `.children`,
-   and each member's `work_dir` metadata. Drop empties and dedupe: these are
+   Read the member ids from `gc convoy status <convoy-id> --json` `.children`.
+   That output never carries metadata, so a child shown there without `work_dir`
+   proves nothing: read each member bead itself, closed ones included, with
+   `gc bd show <member-id> --json | jq -r '.[0].metadata.work_dir // empty'`
+   (run it from the rig checkout, whose store holds the member). Drop empties and dedupe: these are
    the implementation worktrees. Hard-fail when there are none. When
    `gc.build.implementation_convoy_id` is present, never fall through to
    `gc.input_convoy_id` because its members lack `work_dir`. The failure text
