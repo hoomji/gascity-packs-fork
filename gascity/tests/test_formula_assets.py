@@ -1953,11 +1953,11 @@ class FormulaAssetTests(unittest.TestCase):
             "implementation convoy",
             "workflow root bead",
             "before closing",
-            "gc convoy create <name> <work-item-id...> --json",
+            "assets/scripts/decompose_convoy.py",
+            "build-<workflow-root-id>-implementation",
+            "never by hand",
             "Do not create an empty convoy",
             "Do not call `gc convoy add` for newly-created beads",
-            "Do not call `gc bd show <implementation-convoy-id>`",
-            "Do not use `gc bd create --root-bead`",
         ):
             with self.subTest(step="decompose", fragment=fragment):
                 self.assertIn(fragment, decompose_description)
