@@ -410,49 +410,62 @@ def partition_open_candidates(
 
 
 def resolve_handoff_survivor(
-    runner: Runner, handoff: dict[str, str], open_convoys: list[dict[str, Any]]
+    runner: Runner,
+    handoff: dict[str, str],
+    open_convoys: list[dict[str, Any]],
+    closed: set[str],
 ) -> str | None:
     """Oldest handoff-named open convoy, or None when the handoff misses.
 
     Empty handoff-named convoys are closed and skipped; when both keys name
     different open convoys the loser is closed with its open members. A
     handoff-named convoy is this root's set whatever its title, so the
-    same-title confinement does not apply here.
+    same-title confinement does not apply here. Every convoy closed here is
+    recorded in ``closed`` so the title step never closes it again.
     """
     named = [convoy_id for convoy_id in dict.fromkeys(handoff.values()) if convoy_id]
-    by_id = {str(entry["id"]): entry for entry in open_convoys}
+    by_id = {str(entry["id"]): entry for entry in open_convoys if str(entry["id"]) not in closed}
     candidates = [by_id[convoy_id] for convoy_id in named if convoy_id in by_id]
     viable, empty = partition_open_candidates(runner, candidates)
     for entry in empty:
         close_empty_convoy(runner, str(entry["id"]))
+        closed.add(str(entry["id"]))
     if not viable:
         return None
     ordered = oldest_first(runner, [str(entry["id"]) for entry in viable])
     survivor = ordered[0]
     for loser in ordered[1:]:
         close_extra_convoy(runner, loser, survivor)
+        closed.add(loser)
     return survivor
 
 
 def resolve_title_survivor(
-    runner: Runner, convoy_title: str, open_convoys: list[dict[str, Any]]
+    runner: Runner, convoy_title: str, open_convoys: list[dict[str, Any]], closed: set[str]
 ) -> str | None:
     """Oldest open convoy carrying the deterministic title, or None on miss.
 
     Empty matches are closed and skipped; extra non-empty matches are closed
     with their open members. Closing is confined to same-title matches, so
-    an unrelated root's convoy is never touched.
+    an unrelated root's convoy is never touched. Convoys the handoff step
+    already closed are skipped: both steps share one list snapshot.
     """
-    matches = [entry for entry in open_convoys if entry.get("title") == convoy_title]
+    matches = [
+        entry
+        for entry in open_convoys
+        if entry.get("title") == convoy_title and str(entry["id"]) not in closed
+    ]
     viable, empty = partition_open_candidates(runner, matches)
     for entry in empty:
         close_empty_convoy(runner, str(entry["id"]))
+        closed.add(str(entry["id"]))
     if not viable:
         return None
     ordered = oldest_first(runner, [str(entry["id"]) for entry in viable])
     survivor = ordered[0]
     for loser in ordered[1:]:
         close_extra_convoy(runner, loser, survivor)
+        closed.add(loser)
     return survivor
 
 
@@ -511,12 +524,13 @@ def decompose(
     handoff = read_handoff(runner, root)
     open_convoys = [entry for entry in convoy_list(runner, rig) if entry.get("status") == "open"]
 
-    survivor = resolve_handoff_survivor(runner, handoff, open_convoys)
+    closed: set[str] = set()
+    survivor = resolve_handoff_survivor(runner, handoff, open_convoys, closed)
     mode = "handoff"
     if survivor is None:
         # A handoff that names only closed, missing, or emptied convoys is
         # stale: fall through to the handoff-independent title lookup.
-        survivor = resolve_title_survivor(runner, convoy_title, open_convoys)
+        survivor = resolve_title_survivor(runner, convoy_title, open_convoys, closed)
         mode = "title"
     if survivor is None:
         member_ids = create_items(runner, specs, root)
