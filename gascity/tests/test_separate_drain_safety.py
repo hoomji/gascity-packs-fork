@@ -61,15 +61,16 @@ class SeparateDrainDecomposeTests(unittest.TestCase):
         self.assertIn("may stay separate work items, with no edge between them", self.text)
 
     def test_verifies_and_records_no_edges_before_the_convoy(self) -> None:
-        check = self.text.index("Before creating the convoy, read each new work item")
+        # gp-mp09em: the pack helper creates the items and the convoy, so the edge check reads the
+        # members the helper printed instead of running before a hand-made convoy.
+        check = self.text.index("After the helper below prints its JSON, read each member id from it")
         self.assertIn("`dependency_type=blocks`", self.text[check:])
-        self.assertIn("`gc bd dep remove <work-item-id> <other-work-item-id>`", self.text)
+        self.assertIn("`gc bd dep remove <member-id> <other-member-id>`", self.text)
         self.assertIn("`Dependency edges among members: none.`", self.text)
-        # The check sits before the create-items-then-convoy protocol, which is unchanged.
-        convoy_flow = self.text.index("Use the convoy creation flow exactly")
-        self.assertLess(check, convoy_flow)
         self.assertIn("Create work-item beads first, then create a new implementation convoy", self.text)
-        self.assertIn("`gc convoy create <name> <work-item-id...> --json`", self.text)
+        self.assertIn("with the pack helper, never by hand", self.text)
+        self.assertIn("assets/scripts/decompose_convoy.py --root <workflow-root-id>", self.text)
+        self.assertNotIn("`gc convoy create <name> <work-item-id...> --json`", self.text)
 
     def test_keeps_the_commit_per_item_rule(self) -> None:
         self.assertIn("Every work item must end in a commit", self.text)

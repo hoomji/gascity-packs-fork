@@ -77,47 +77,56 @@ while the source stays open (gl-8ecj9p). So, for a separate drain:
   as bead edges.
 - Independent tasks, where neither needs the other's result, may stay
   separate work items, with no edge between them.
-- Before creating the convoy, read each new work item with
-  `gc bd show <work-item-id> --json` (unwrap a one-element list). No entry in
-  its `dependencies` may name another new work item with
-  `dependency_type=blocks`. If one does, remove it with
-  `gc bd dep remove <work-item-id> <other-work-item-id>` and fold the two
-  items into one ordered item instead.
+- After the helper below prints its JSON, read each member id from it with
+  `gc bd show <member-id> --json` (unwrap a one-element list). No entry in
+  its `dependencies` may name another member with
+  `dependency_type=blocks`: the helper never creates one. If one does,
+  remove it with `gc bd dep remove <member-id> <other-member-id>`.
 - In the decomposition artifact's Implementation Convoy section, state
   `Dependency edges among members: none.`
 
-Use the convoy creation flow exactly:
+Create the work items and the implementation convoy with the pack helper,
+never by hand. A retry cannot find a hand-created convoy (its title is
+freeform), which is how retried decompositions orphaned convoys.
 
-1. Create each work item with `gc bd create ...` and capture the returned work-item
-   bead IDs. Do not use `gc bd create --root-bead`; `--root-bead` is not a
-   create flag. Name the workflow root in the description or with the plain
-   metadata key `build.workflow_root=<workflow-root-id>`. Never put `gc.*`
-   workflow keys (`gc.root_bead_id`, `gc.kind`, `gc.formula_contract`) on a work
-   item: on a split-store city they make it a graph-class bead, and `gc bd create`
-   refuses it ("would mint a graph-class bead"). The convoy below and the root's
-   `gc.input_convoy_id` already link the work items to the root.
-2. Create and link the implementation convoy in one command:
-   `gc convoy create <name> <work-item-id...> --json`.
-3. Parse `<implementation-convoy-id>` from that JSON response, then verify the
-   convoy with `gc convoy list --json`.
+1. Author the item specs as a JSON list, one entry per work item, honoring
+   the separate-drain rules above: fold ordered work into one entry and keep
+   independent work in separate entries. Each entry has `title` and
+   `description` plus optional `type` (default `task`), `priority`
+   (default `2`), `labels`, `metadata`, and `acceptance_criteria`. Do not
+   set `build.workflow_root` in a spec: the helper tags every item with the
+   workflow root itself. Never put `gc.*` workflow keys (`gc.root_bead_id`,
+   `gc.kind`, `gc.formula_contract`) on a work item: on a split-store city
+   they make it a graph-class bead, and creation refuses it ("would mint a
+   graph-class bead"). The convoy below and the root's `gc.input_convoy_id`
+   already link the work items to the root. Write the list to a specs file
+   next to the decomposition artifact.
+2. Run the helper:
+   `{{pack_root}}/assets/scripts/decompose_convoy.py --root <workflow-root-id> --rig <rig> --items <specs-file>`
+   (`<rig>` is the `gc.var.rig_name` value on the workflow root). It reuses
+   the earlier attempt's convoy when one exists and repairs the root
+   handoff to it, else creates the items and the convoy under the
+   deterministic title `build-<workflow-root-id>-implementation` and
+   records both handoff keys. It exits nonzero without recording handoff
+   when its checks fail: fix the cause it names and run it again rather
+   than creating beads by hand.
+3. Paste its JSON (`convoy_id`, `title`, `member_ids`, `reused`) into the
+   decomposition artifact's Implementation Convoy section, and state
+   `Dependency edges among members: none.`
 
 Do not create an empty convoy. Do not call `gc convoy add` for newly-created beads.
-The freshly-created IDs may not be visible to that path yet. Do not call `gc bd show <implementation-convoy-id>`.
-Convoy IDs are not bd issue IDs.
+The freshly-created IDs may not be visible to that path yet.
 
 Record the decomposition output on the workflow root bead with
 `gc bd update "<workflow-root-id>" --set-metadata "gc.build.decomposition_path=<absolute path>"`.
 Do not use `gc bd update --metadata 'key=value'`; `--metadata` only accepts a JSON
 object.
 
-Then set both `gc.input_convoy_id=<implementation-convoy-id>` and
-`gc.build.implementation_convoy_id=<implementation-convoy-id>` on the workflow
-root bead with a quoted command like:
+The helper records both `gc.input_convoy_id` and
+`gc.build.implementation_convoy_id` on the workflow root itself.
 
-`gc bd update "<workflow-root-id>" --set-metadata "gc.input_convoy_id=<implementation-convoy-id>" --set-metadata "gc.build.implementation_convoy_id=<implementation-convoy-id>"`
-
-before closing, verify both metadata fields exist on the workflow root and point
-to the new implementation convoy.
+before closing, verify both metadata fields exist on the workflow root and equal
+the `convoy_id` from the helper's JSON.
 Before closing this step, set the claimed step outcome with
 `gc bd update "<claimed-step-id>" --set-metadata "gc.outcome=pass"`, then close
 with `gc bd close "<claimed-step-id>" --reason "<concise reason>"`. Do not pass

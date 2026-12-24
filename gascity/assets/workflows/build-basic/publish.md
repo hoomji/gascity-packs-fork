@@ -62,9 +62,12 @@ git -C "$WORKTREE" diff --cached --quiet || git -C "$WORKTREE" commit -m "<what 
 
 3. One worktree: its branch is the publish branch. Several worktrees (an
    unstacked decomposition leaves one per task): assemble them onto ONE publish
-   branch. Create a branch from the merge base the task branches share with
+   branch, in a new worktree of its own (`git worktree add`), never by switching
+   a task worktree to it: the gate reads each task worktree's HEAD to check its
+   commits were carried. Create a branch from the merge base the task branches share with
    `origin/<base branch>`, then cherry-pick each task branch's commits past that
-   base (`git cherry-pick <base>..<task-branch>`) in convoy member order. When a
+   base (`git cherry-pick -x <base>..<task-branch>`; `-x` records each source
+   commit, which the gate reads) in convoy member order. When a
    pick conflicts, resolve it so both tasks' approved behaviour survives; when
    that is not possible, abort that pick and fail the publish naming both tasks.
    Run the proof commands the final report records on the assembled branch; a
@@ -83,14 +86,39 @@ git -C "$WORKTREE" diff --cached --quiet || git -C "$WORKTREE" commit -m "<what 
    its HTML comments removed, and a line that does not apply left unticked;
    pass it with `--body-file`. If a PR for that head already exists, reuse it.
 6. Record `gc.publish_outcome=published`, `gc.publish_branch=<branch>`,
-   `gc.publish_head=<full sha>` and, when a PR exists, `gc.pr=<PR url>` on both
-   your claimed step bead and the workflow root, then close with
+   `gc.publish_head=<full sha>` and `gc.pr=<PR url>` on both your claimed step
+   bead and the workflow root (when this publish has no PR, set `gc.pr` empty on
+   both), then close with
    `gc.outcome=pass`.
 
 When any numbered step cannot complete, record `gc.publish_outcome=failed` and
 `gc.publish_error=<one line: the command and what it printed>` on your claimed
 step bead and the workflow root, and close with `gc.outcome=fail`. A build whose
 approved work is not on the remote is never closed `pass`.
+
+After you close `pass`, a gate (`publish-own-branch.sh`) reads your claimed
+step and the workflow root. It fails when the step carries no
+`gc.publish_outcome`. A `published` result passes only when all of these hold:
+
+- the root carries the same `gc.publish_outcome`, `gc.publish_branch`,
+  `gc.publish_head` and `gc.pr` as your claimed step;
+- with one implementation worktree, `gc.publish_head` is that worktree's HEAD
+  (a detached worktree pushed with `git push origin HEAD:refs/heads/<branch>`
+  is fine); with several, it carries every member's commits (as an ancestor, a
+  clean pick, a pick whose message names its source commit as `-x` writes it,
+  or a pick dropped as empty);
+- every worktree recorded in step 1 is still on disk;
+- `refs/remotes/origin/<branch>` in the worktree equals `gc.publish_head`. A
+  `git push origin <branch>` sets it; after any other push run
+  `git fetch origin <branch>`.
+
+The gate runs once and there is no second attempt: when it fails, the publish
+step fails with its message in `gc.attempt_log` on the check loop's control bead
+(the bead that depends on your claimed step), and the Mayor reads it. So make
+the record right the first time: read `gc.root_bead_id` from your claimed step
+and record this root's own branch, head and PR. Keep the `(cherry picked
+from commit <sha>)` line when you resolve a pick's conflict: it is how the gate
+knows that commit was carried.
 
 For build-basic, a finalized result can be an approved source anchor/worktree.
 Do not mark publish failed or downgrade the workflow merely because the launcher
