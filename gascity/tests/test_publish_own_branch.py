@@ -24,9 +24,9 @@ PUBLISH_MD = GASCITY / "assets/workflows/build-basic/publish.md"
 FAKE_GC = (
     "#!/usr/bin/env bash\n"
     "set -euo pipefail\n"
-    'case "$1 $2" in\n'
-    '  "bd show") cat "$FAKE_DIR/show/$3.json" ;;\n'
-    '  "convoy status") cat "$FAKE_DIR/convoy/$3.json" ;;\n'
+    'case "$1:$2" in\n'
+    '  "bd:show") cat "$FAKE_DIR/show/$3.json" ;;\n'
+    '  "convoy:status") cat "$FAKE_DIR/convoy/$3.json" ;;\n'
     "  *) exit 2 ;;\n"
     "esac\n"
 )

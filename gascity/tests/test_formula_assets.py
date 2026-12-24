@@ -5321,6 +5321,7 @@ description = "Override sink that writes the base triage report contract."
                 "pr-comment-posted.sh",
                 "pr-review-report-valid.sh",
                 "prepare-shared-worktree.sh",
+                "publish-own-branch.sh",
                 "review-context-recorded.sh",
             ],
         )
@@ -5372,6 +5373,7 @@ description = "Override sink that writes the base triage report contract."
                 "prepare-shared-worktree.sh",
                 "pr-comment-posted.sh",
                 "pr-review-report-valid.sh",
+                "publish-own-branch.sh",
                 "review-context-recorded.sh",
             },
         )
@@ -7884,7 +7886,11 @@ class DecomposeWorkItemClassTests(unittest.TestCase):
         root = pathlib.Path(__file__).resolve().parents[1]
         text = (root / "assets/workflows/build-basic/decompose.md").read_text()
         self.assertNotIn("gc.root_bead_id=<workflow-root-id>", text)
-        self.assertIn("build.workflow_root=<workflow-root-id>", text)
+        # gp-mp09em: the convoy helper tags each item with build.workflow_root itself, so the
+        # prompt tells the decomposer to leave it out of a spec and the helper must carry the tag.
+        self.assertIn("Do not set `build.workflow_root` in a spec", " ".join(text.split()))
+        helper = (root / "assets/scripts/decompose_convoy.py").read_text()
+        self.assertIn('WORKFLOW_ROOT_TAG = "build.workflow_root"', helper)
         self.assertIn("Never put `gc.*`", text)
 
 
