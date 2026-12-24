@@ -5,9 +5,15 @@ Run by publish-own-branch.sh. Exit 0: the claimed step published nothing, or
 its record equals the root's and names this root's own pushed branch. Exit 1:
 one line on stderr saying why. Exit 75: gc or git could not be read, no verdict.
 
-Known limit: with several worktrees, a branch that carries every member's
+Known limits, all with several worktrees: a branch that carries every member's
 commits passes whoever made it, so a later branch stacked on the assembled one
-is not told apart from it.
+is not told apart from it. A member commit also counts as carried when the
+published branch has a commit with the same subject line (a pick whose conflict
+was resolved), so two workflows using one generic subject are not told apart.
+A member worktree that was itself switched to the assembled branch stands at
+the published head and vouches for its own commits; publish.md has the
+publisher assemble in a separate worktree. The gate runs once per attempt: a
+record another workflow writes onto this root after it passed is not seen.
 """
 from __future__ import annotations
 
@@ -135,8 +141,9 @@ def main() -> int:
         if text(step, key) != text(root, key):
             fail(
                 f"{key} differs between step {bead_id} ({text(step, key) or 'empty'}) and root {root_id} "
-                f"({text(root, key) or 'empty'}): another workflow wrote this root's record. Record this root's own "
-                "branch, head and PR on both"
+                f"({text(root, key) or 'empty'}): another workflow wrote this root's record, or an earlier attempt "
+                "left it. Record this root's own branch, head and PR on both, and set gc.pr empty on both when this "
+                "publish has no PR"
             )
 
     convoy_id = text(root, "gc.build.implementation_convoy_id") or text(root, "gc.input_convoy_id")
@@ -172,12 +179,10 @@ def main() -> int:
         "this root's own worktree and record its branch, head and PR"
     )
 
-    local = git(first, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
-    if local != head:
-        fail(not_own)
     if len(heads) == 1:
-        # One worktree: its branch is the publish branch. A detached worktree
-        # counts when the local branch still stands at its HEAD.
+        # One worktree: its HEAD is the published head. Implementation worktrees
+        # are created detached and published with `git push origin HEAD:refs/heads/<branch>`,
+        # so no local branch need exist; origin/<branch> below ties the name.
         _, wt_branch, wt_head = heads[0]
         if wt_head != head or wt_branch not in (branch, "HEAD"):
             fail(not_own)

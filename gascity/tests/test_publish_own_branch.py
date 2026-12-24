@@ -259,6 +259,17 @@ class PublishOwnBranchTests(unittest.TestCase):
         result = self.run_gate(self.published("build-basic/mine", head), {"m1": str(mine)})
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_detached_worktree_pushed_without_a_local_branch_passes(self) -> None:
+        # Second review G1: worktrees are created detached and published with
+        # `git push origin HEAD:refs/heads/<branch>`, which makes no local branch.
+        path = self.tmp / "wt-detached"
+        git(self.repo.main, "worktree", "add", "-q", "--detach", str(path), "trunk")
+        (path / "a.txt").write_text("a\n", encoding="utf-8")
+        git(path, "add", "-A")
+        git(path, "commit", "-q", "-m", "detached work")
+        result = self.run_gate(self.published("gc/pushed-name", self.repo.head(path)), {"m1": str(path)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_one_task_branch_of_two_fails(self) -> None:
         # Review F4: publishing task/one alone leaves task/two's approved work out of the PR.
         one = self.repo.worktree("task/one", {"one.txt": "1\n"})
@@ -269,7 +280,12 @@ class PublishOwnBranchTests(unittest.TestCase):
 
     def test_assembled_branch_passes_when_a_redundant_pick_was_skipped(self) -> None:
         # Review F6: task two's only change is already in task one, so its pick is empty and dropped.
-        one = self.repo.worktree("task/one", {"x.txt": "x\n", "y.txt": "y\n"})
+        # One commit adds x and y, so task two's x-only commit is not patch-equal to it.
+        one = self.repo.worktree("task/one", {})
+        (one / "x.txt").write_text("x\n", encoding="utf-8")
+        (one / "y.txt").write_text("y\n", encoding="utf-8")
+        git(one, "add", "-A")
+        git(one, "commit", "-q", "-m", "task one: add x and y")
         two = self.repo.worktree("task/two", {"x.txt": "x\n"})
         asm = self.tmp / "wt-asm"
         git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/assembled", str(asm), "trunk")

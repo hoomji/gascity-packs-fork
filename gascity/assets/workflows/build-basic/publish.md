@@ -62,7 +62,9 @@ git -C "$WORKTREE" diff --cached --quiet || git -C "$WORKTREE" commit -m "<what 
 
 3. One worktree: its branch is the publish branch. Several worktrees (an
    unstacked decomposition leaves one per task): assemble them onto ONE publish
-   branch. Create a branch from the merge base the task branches share with
+   branch, in a new worktree of its own (`git worktree add`), never by switching
+   a task worktree to it: the gate reads each task worktree's HEAD to check its
+   commits were carried. Create a branch from the merge base the task branches share with
    `origin/<base branch>`, then cherry-pick each task branch's commits past that
    base (`git cherry-pick <base>..<task-branch>`) in convoy member order. When a
    pick conflicts, resolve it so both tasks' approved behaviour survives; when
@@ -83,8 +85,9 @@ git -C "$WORKTREE" diff --cached --quiet || git -C "$WORKTREE" commit -m "<what 
    its HTML comments removed, and a line that does not apply left unticked;
    pass it with `--body-file`. If a PR for that head already exists, reuse it.
 6. Record `gc.publish_outcome=published`, `gc.publish_branch=<branch>`,
-   `gc.publish_head=<full sha>` and, when a PR exists, `gc.pr=<PR url>` on both
-   your claimed step bead and the workflow root, then close with
+   `gc.publish_head=<full sha>` and `gc.pr=<PR url>` on both your claimed step
+   bead and the workflow root (when this publish has no PR, set `gc.pr` empty on
+   both: a retry inherits the earlier attempt's value), then close with
    `gc.outcome=pass`.
 
 When any numbered step cannot complete, record `gc.publish_outcome=failed` and
@@ -100,9 +103,9 @@ step and the workflow root. It fails when the step carries no
 
 - the root carries the same `gc.publish_outcome`, `gc.publish_branch`,
   `gc.publish_head` and `gc.pr` as your claimed step;
-- with one implementation worktree, `gc.publish_branch` at `gc.publish_head` is
-  that worktree's branch and HEAD; with several, it is a local branch that
-  carries every member's commits;
+- with one implementation worktree, `gc.publish_head` is that worktree's HEAD
+  (a detached worktree pushed with `git push origin HEAD:refs/heads/<branch>`
+  is fine); with several, it carries every member's commits;
 - every worktree recorded in step 1 is still on disk;
 - `refs/remotes/origin/<branch>` in the worktree equals `gc.publish_head`. A
   `git push origin <branch>` sets it; after any other push run
