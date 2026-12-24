@@ -12,7 +12,7 @@ set -euo pipefail
 # implementation worktrees (the one worktree's own branch, or a branch
 # assembled from several), and origin/<branch> stands at that head. A noop or
 # failed publish records no branch and passes untouched. Exit 1 prints one
-# line on stderr as repair context for the next attempt. Exit 75: gc or git
+# line on stderr for the Mayor: the gate runs once. Exit 75: gc or git
 # could not be read, no verdict. Local git only, never the network. Never
 # prompts.
 

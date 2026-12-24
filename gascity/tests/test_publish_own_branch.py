@@ -277,6 +277,42 @@ class PublishOwnBranchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("task/two", result.stderr)
 
+    def test_clean_picks_pass_when_a_task_revises_its_own_lines(self) -> None:
+        # Fourth review B1: task two's first commit has task one's line in its context, so its
+        # pick is not patch-equal, and merged alone it conflicts with its own later revision.
+        lines = [f"line {i}" for i in range(1, 13)]
+        (self.repo.main / "f.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        git(self.repo.main, "add", "-A")
+        git(self.repo.main, "commit", "-q", "-m", "add f.txt")
+
+        def edit(path: pathlib.Path, index: int, value: str, subject: str) -> None:
+            body = (path / "f.txt").read_text(encoding="utf-8").splitlines()
+            body[index] = value
+            (path / "f.txt").write_text("\n".join(body) + "\n", encoding="utf-8")
+            git(path, "commit", "-q", "-am", subject)
+
+        one = self.repo.worktree("task/one", {})
+        edit(one, 1, "one", "task one: line 2")
+        two = self.repo.worktree("task/two", {})
+        edit(two, 4, "two", "task two: line 5")
+        edit(two, 4, "two again", "task two: revise line 5")
+        asm = self.tmp / "wt-asm"
+        git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/assembled", str(asm), "trunk")
+        git(asm, "cherry-pick", "trunk..task/one")
+        git(asm, "cherry-pick", "trunk..task/two")
+        head = self.repo.head(asm)
+        git(self.repo.main, "worktree", "remove", "--force", str(asm))
+        members = {"m1": str(one), "m2": str(two)}
+        result = self.run_gate(self.published("build-basic/assembled", head), members)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The same assembly without task two's revision is still refused.
+        short = self.tmp / "wt-short"
+        git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/short", str(short), "trunk")
+        git(short, "cherry-pick", "trunk..task/one")
+        git(short, "cherry-pick", "task/two~1")
+        result = self.run_gate(self.published("build-basic/short", self.repo.head(short)), members)
+        self.assertEqual(result.returncode, 1, result.stdout)
+
     def test_assembled_branch_passes_when_a_redundant_pick_was_skipped(self) -> None:
         # Review F6: task two's only change is already in task one, so its pick is empty and dropped.
         # One commit adds x and y, so task two's x-only commit is not patch-equal to it.

@@ -9,8 +9,9 @@ Known limits, all with several worktrees: a branch that carries every member's
 commits passes whoever made it, so a later branch stacked on the assembled one
 is not told apart from it. A member worktree that was itself switched to the assembled branch stands at
 the published head and vouches for its own commits; publish.md has the
-publisher assemble in a separate worktree. The gate runs once per attempt: a
-record another workflow writes onto this root after it passed is not seen.
+publisher assemble in a separate worktree. A member whose commits cancel out
+to no change passes against any branch. The gate runs once: a record another
+workflow writes onto this root after it passed is not seen.
 """
 from __future__ import annotations
 
@@ -78,8 +79,9 @@ def member_carried(work_dir: str, member_head: str, publish_head: str) -> bool:
     """True when every commit the member added is in publish_head.
 
     An assembled publish branch cherry-picks each task branch, so the member
-    commits are not ancestors of it. A clean pick is patch-equal. A pick that
-    came out empty and was skipped changes nothing when merged again. A pick
+    commits are not ancestors of it. A clean pick is patch-equal, or the member
+    merges into the published head with no change. A pick that came out empty
+    and was skipped changes nothing when merged again. A pick
     whose conflict was resolved by hand matches none of these and fails: the
     gate cannot tell it from a missing commit, and the Mayor adjudicates.
     """
@@ -97,6 +99,12 @@ def member_carried(work_dir: str, member_head: str, publish_head: str) -> bool:
     publish_tree = git(work_dir, "rev-parse", f"{publish_head}^{{tree}}")
     if not publish_tree:
         return False
+    # Every pick was clean but one is not patch-equal (a neighbouring task's
+    # line is in its context) and a later commit revises it: per commit that
+    # conflicts, while the member as a whole merges to no change.
+    whole = git(work_dir, "merge-tree", "--write-tree", publish_head, member_head)
+    if whole and whole.splitlines()[0] == publish_tree:
+        return True
     for sha in missing:
         merged = git(work_dir, "merge-tree", "--write-tree", f"--merge-base={sha}^", publish_head, sha)
         if not merged or merged.splitlines()[0] != publish_tree:
@@ -134,7 +142,7 @@ def main() -> int:
         if text(step, key) != text(root, key):
             fail(
                 f"{key} differs between step {bead_id} ({text(step, key) or 'empty'}) and root {root_id} "
-                f"({text(root, key) or 'empty'}): another workflow wrote this root's record, or an earlier attempt "
+                f"({text(root, key) or 'empty'}): another workflow wrote this root's record, or an earlier run "
                 "left it. Record this root's own branch, head and PR on both, and set gc.pr empty on both when this "
                 "publish has no PR"
             )
