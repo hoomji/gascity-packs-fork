@@ -279,7 +279,7 @@ class PublishOwnBranchTests(unittest.TestCase):
 
     def test_clean_picks_pass_when_a_task_revises_its_own_lines(self) -> None:
         # Fourth review B1: task two's first commit has task one's line in its context, so its
-        # pick is not patch-equal, and merged alone it conflicts with its own later revision.
+        # pick is not patch-equal; picked with -x it names its source commit.
         lines = [f"line {i}" for i in range(1, 13)]
         (self.repo.main / "f.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
         git(self.repo.main, "add", "-A")
@@ -298,8 +298,8 @@ class PublishOwnBranchTests(unittest.TestCase):
         edit(two, 4, "two again", "task two: revise line 5")
         asm = self.tmp / "wt-asm"
         git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/assembled", str(asm), "trunk")
-        git(asm, "cherry-pick", "trunk..task/one")
-        git(asm, "cherry-pick", "trunk..task/two")
+        git(asm, "cherry-pick", "-x", "trunk..task/one")
+        git(asm, "cherry-pick", "-x", "trunk..task/two")
         head = self.repo.head(asm)
         git(self.repo.main, "worktree", "remove", "--force", str(asm))
         members = {"m1": str(one), "m2": str(two)}
@@ -308,8 +308,8 @@ class PublishOwnBranchTests(unittest.TestCase):
         # The same assembly without task two's revision is still refused.
         short = self.tmp / "wt-short"
         git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/short", str(short), "trunk")
-        git(short, "cherry-pick", "trunk..task/one")
-        git(short, "cherry-pick", "task/two~1")
+        git(short, "cherry-pick", "-x", "trunk..task/one")
+        git(short, "cherry-pick", "-x", "task/two~1")
         result = self.run_gate(self.published("build-basic/short", self.repo.head(short)), members)
         self.assertEqual(result.returncode, 1, result.stdout)
 
@@ -354,23 +354,48 @@ class PublishOwnBranchTests(unittest.TestCase):
         # A second attempt would rerun a step that pushes and opens a PR.
         self.assertEqual(publish_step()["check"]["max_attempts"], 1)
 
-    def test_a_hand_resolved_pick_fails_and_says_why(self) -> None:
-        # Complexity check on PR 28: matching by commit subject was dropped, so a pick whose
-        # conflict was resolved by hand is reported, not guessed at.
+    def test_a_hand_resolved_pick_made_with_x_passes(self) -> None:
+        # Second complexity check on PR 28: the publisher picks with -x, so a pick whose
+        # conflict was resolved by hand still names its source commit.
         one = self.repo.worktree("task/one", {"f.txt": "one\n"})
         two = self.repo.worktree("task/two", {"f.txt": "two\n"})
+        members = {"m1": str(one), "m2": str(two)}
         asm = self.tmp / "wt-asm"
         git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/assembled", str(asm), "trunk")
-        git(asm, "cherry-pick", "trunk..task/one")
+        git(asm, "cherry-pick", "-x", "trunk..task/one")
+        with self.assertRaises(subprocess.CalledProcessError):
+            git(asm, "cherry-pick", "-x", "trunk..task/two")
         (asm / "f.txt").write_text("one\ntwo\n", encoding="utf-8")
         git(asm, "add", "-A")
-        git(asm, "commit", "-q", "-m", "task/two: add f.txt")
+        git(asm, "-c", "core.editor=true", "cherry-pick", "--continue")
+        result = self.run_gate(self.published("build-basic/assembled", self.repo.head(asm)), members)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # The same resolution committed with no source line is refused, and the message says why.
+        bare = self.tmp / "wt-bare"
+        git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/bare", str(bare), "trunk")
+        git(bare, "cherry-pick", "-x", "trunk..task/one")
+        (bare / "f.txt").write_text("one\ntwo\n", encoding="utf-8")
+        git(bare, "commit", "-q", "-am", "task/two: add f.txt")
+        result = self.run_gate(self.published("build-basic/bare", self.repo.head(bare)), members)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("without -x", result.stderr)
+        self.assertIn("task/two", result.stderr)
+
+    def test_a_left_out_revert_fails(self) -> None:
+        # Fifth review B2: task two adds extra.txt and a review fix removes it again; the
+        # assembled branch leaves the removal out, so extra.txt is published.
+        one = self.repo.worktree("task/one", {"one.txt": "1\n"})
+        two = self.repo.worktree("task/two", {"two.txt": "2\n", "extra.txt": "x\n"})
+        git(two, "rm", "-q", "extra.txt")
+        git(two, "commit", "-q", "-m", "task two: review-fix drops extra.txt")
+        asm = self.tmp / "wt-asm"
+        git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/assembled", str(asm), "trunk")
+        git(asm, "cherry-pick", "-x", "trunk..task/one")
+        git(asm, "cherry-pick", "-x", "trunk..task/two~1")
         head = self.repo.head(asm)
         git(self.repo.main, "worktree", "remove", "--force", str(asm))
         result = self.run_gate(self.published("build-basic/assembled", head), {"m1": str(one), "m2": str(two)})
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("resolved by hand", result.stderr)
-        self.assertIn("task/two", result.stderr)
 
 
 if __name__ == "__main__":

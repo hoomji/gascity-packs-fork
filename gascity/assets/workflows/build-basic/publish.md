@@ -66,7 +66,8 @@ git -C "$WORKTREE" diff --cached --quiet || git -C "$WORKTREE" commit -m "<what 
    a task worktree to it: the gate reads each task worktree's HEAD to check its
    commits were carried. Create a branch from the merge base the task branches share with
    `origin/<base branch>`, then cherry-pick each task branch's commits past that
-   base (`git cherry-pick <base>..<task-branch>`) in convoy member order. When a
+   base (`git cherry-pick -x <base>..<task-branch>`; `-x` records each source
+   commit, which the gate reads) in convoy member order. When a
    pick conflicts, resolve it so both tasks' approved behaviour survives; when
    that is not possible, abort that pick and fail the publish naming both tasks.
    Run the proof commands the final report records on the assembled branch; a
@@ -104,7 +105,8 @@ step and the workflow root. It fails when the step carries no
 - with one implementation worktree, `gc.publish_head` is that worktree's HEAD
   (a detached worktree pushed with `git push origin HEAD:refs/heads/<branch>`
   is fine); with several, it carries every member's commits (as an ancestor, a
-  clean pick, or a pick dropped as empty);
+  clean pick, a pick whose message names its source commit as `-x` writes it,
+  or a pick dropped as empty);
 - every worktree recorded in step 1 is still on disk;
 - `refs/remotes/origin/<branch>` in the worktree equals `gc.publish_head`. A
   `git push origin <branch>` sets it; after any other push run
@@ -114,8 +116,9 @@ The gate runs once and there is no second attempt: when it fails, the publish
 step fails with its message in `gc.attempt_log` on the check loop's control bead
 (the bead that depends on your claimed step), and the Mayor reads it. So make
 the record right the first time: read `gc.root_bead_id` from your claimed step
-and record this root's own branch, head and PR. A pick whose conflict you
-resolved by hand cannot be verified by the gate; say so in the close reason.
+and record this root's own branch, head and PR. Keep the `(cherry picked
+from commit <sha>)` line when you resolve a pick's conflict: it is how the gate
+knows that commit was carried.
 
 For build-basic, a finalized result can be an approved source anchor/worktree.
 Do not mark publish failed or downgrade the workflow merely because the launcher

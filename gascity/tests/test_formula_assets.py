@@ -2377,7 +2377,7 @@ class FormulaAssetTests(unittest.TestCase):
             "this prompt is the publish procedure",
             "commit what the build left uncommitted",
             "assemble them onto ONE publish",
-            "git cherry-pick <base>..<task-branch>",
+            "git cherry-pick -x <base>..<task-branch>",
             "git ls-remote origin <branch>",
             "gc.publish_outcome=failed",
             "is never closed `pass`",

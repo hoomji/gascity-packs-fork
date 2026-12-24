@@ -9,19 +9,21 @@ Known limits, all with several worktrees: a branch that carries every member's
 commits passes whoever made it, so a later branch stacked on the assembled one
 is not told apart from it. A member worktree that was itself switched to the assembled branch stands at
 the published head and vouches for its own commits; publish.md has the
-publisher assemble in a separate worktree. A member whose commits cancel out
-to no change passes against any branch. The gate runs once: a record another
+publisher assemble in a separate worktree. A "(cherry picked from commit
+<sha>)" line is taken at its word. The gate runs once: a record another
 workflow writes onto this root after it passed is not seen.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
 CHILD_TIMEOUT = 60
 INFRA_EXIT = 75
+PICKED_FROM = re.compile(r"^\(cherry picked from commit ([0-9a-f]{40})\)$", re.MULTILINE)
 RECORD_KEYS = ("gc.publish_branch", "gc.publish_head", "gc.pr")
 
 
@@ -78,12 +80,12 @@ def git(work_dir: str, *args: str) -> str | None:
 def member_carried(work_dir: str, member_head: str, publish_head: str) -> bool:
     """True when every commit the member added is in publish_head.
 
-    An assembled publish branch cherry-picks each task branch, so the member
-    commits are not ancestors of it. A clean pick is patch-equal, or the member
-    merges into the published head with no change. A pick that came out empty
-    and was skipped changes nothing when merged again. A pick
-    whose conflict was resolved by hand matches none of these and fails: the
-    gate cannot tell it from a missing commit, and the Mayor adjudicates.
+    An assembled publish branch cherry-picks each task branch with -x, so the
+    member commits are not ancestors of it. A member commit is carried when a
+    published commit is patch-equal to it, or names it in a "(cherry picked
+    from commit <sha>)" line (a pick whose context moved, or whose conflict
+    was resolved by hand), or when merging it again changes nothing (a pick
+    that came out empty and was skipped).
     """
     base = git(work_dir, "merge-base", member_head, publish_head)
     if not base:
@@ -96,21 +98,18 @@ def member_carried(work_dir: str, member_head: str, publish_head: str) -> bool:
     missing = [line.split()[1] for line in cherry.splitlines() if line.startswith("+ ")]
     if not missing:
         return True
+    messages = git(work_dir, "log", "--format=%B", f"{base}..{publish_head}")
     publish_tree = git(work_dir, "rev-parse", f"{publish_head}^{{tree}}")
-    if not publish_tree:
+    if messages is None or not publish_tree:
         return False
-    # Every pick was clean but one is not patch-equal (a neighbouring task's
-    # line is in its context) and a later commit revises it: per commit that
-    # conflicts, while the member as a whole merges to no change.
-    whole = git(work_dir, "merge-tree", "--write-tree", publish_head, member_head)
-    if whole and whole.splitlines()[0] == publish_tree:
-        return True
+    named = set(PICKED_FROM.findall(messages))
     for sha in missing:
+        if sha in named:
+            continue
         merged = git(work_dir, "merge-tree", "--write-tree", f"--merge-base={sha}^", publish_head, sha)
         if not merged or merged.splitlines()[0] != publish_tree:
             return False
     return True
-
 
 def main() -> int:
     bead_id = os.environ.get("GC_BEAD_ID", "").strip()
@@ -192,8 +191,8 @@ def main() -> int:
         if missing:
             fail(
                 f"published branch {branch}@{head[:12]} does not carry the commits of {', '.join(missing)} "
-                f"(root {root_id}): a commit was left out, a pick's conflict was resolved by hand (not verifiable "
-                "here), or the branch belongs to another workflow"
+                f"(root {root_id}): a commit was left out, a pick was made without -x (git cherry-pick -x "
+                "records the source commit), or the branch belongs to another workflow"
             )
 
     remote = git(first, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}")
