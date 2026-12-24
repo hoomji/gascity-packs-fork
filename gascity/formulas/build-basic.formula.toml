@@ -152,8 +152,10 @@ needs = ["finalize", "pre-publish-fixers"]
 metadata = { "gc.run_target" = "gc.publisher" }
 description_file = "../assets/workflows/build-basic/publish.md"
 
+# One attempt: a failed gate fails the publish step. A second run of a step
+# that pushes and opens a PR is not worth the repair it might make.
 [steps.check]
-max_attempts = 2
+max_attempts = 1
 
 [steps.check.check]
 mode = "exec"

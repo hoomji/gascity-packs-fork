@@ -7,10 +7,7 @@ one line on stderr saying why. Exit 75: gc or git could not be read, no verdict.
 
 Known limits, all with several worktrees: a branch that carries every member's
 commits passes whoever made it, so a later branch stacked on the assembled one
-is not told apart from it. A member commit also counts as carried when the
-published branch has a commit with the same subject line (a pick whose conflict
-was resolved), so two workflows using one generic subject are not told apart.
-A member worktree that was itself switched to the assembled branch stands at
+is not told apart from it. A member worktree that was itself switched to the assembled branch stands at
 the published head and vouches for its own commits; publish.md has the
 publisher assemble in a separate worktree. The gate runs once per attempt: a
 record another workflow writes onto this root after it passed is not seen.
@@ -83,7 +80,8 @@ def member_carried(work_dir: str, member_head: str, publish_head: str) -> bool:
     An assembled publish branch cherry-picks each task branch, so the member
     commits are not ancestors of it. A clean pick is patch-equal. A pick that
     came out empty and was skipped changes nothing when merged again. A pick
-    whose conflict was resolved keeps its subject line.
+    whose conflict was resolved by hand matches none of these and fails: the
+    gate cannot tell it from a missing commit, and the Mayor adjudicates.
     """
     base = git(work_dir, "merge-base", member_head, publish_head)
     if not base:
@@ -96,17 +94,12 @@ def member_carried(work_dir: str, member_head: str, publish_head: str) -> bool:
     missing = [line.split()[1] for line in cherry.splitlines() if line.startswith("+ ")]
     if not missing:
         return True
-    published = git(work_dir, "log", "--format=%s", f"{base}..{publish_head}")
     publish_tree = git(work_dir, "rev-parse", f"{publish_head}^{{tree}}")
-    if published is None or not publish_tree:
+    if not publish_tree:
         return False
-    subjects = set(published.splitlines())
     for sha in missing:
         merged = git(work_dir, "merge-tree", "--write-tree", f"--merge-base={sha}^", publish_head, sha)
-        if merged and merged.splitlines()[0] == publish_tree:
-            continue
-        subject = git(work_dir, "log", "-1", "--format=%s", sha)
-        if not subject or subject not in subjects:
+        if not merged or merged.splitlines()[0] != publish_tree:
             return False
     return True
 
@@ -191,8 +184,8 @@ def main() -> int:
         if missing:
             fail(
                 f"published branch {branch}@{head[:12]} does not carry the commits of {', '.join(missing)} "
-                f"(root {root_id}). Assemble every implementation worktree onto one publish branch, or it belongs "
-                "to another workflow: re-read gc.root_bead_id from your claimed step"
+                f"(root {root_id}): a commit was left out, a pick's conflict was resolved by hand (not verifiable "
+                "here), or the branch belongs to another workflow"
             )
 
     remote = git(first, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}")

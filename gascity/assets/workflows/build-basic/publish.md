@@ -87,15 +87,13 @@ git -C "$WORKTREE" diff --cached --quiet || git -C "$WORKTREE" commit -m "<what 
 6. Record `gc.publish_outcome=published`, `gc.publish_branch=<branch>`,
    `gc.publish_head=<full sha>` and `gc.pr=<PR url>` on both your claimed step
    bead and the workflow root (when this publish has no PR, set `gc.pr` empty on
-   both: a retry inherits the earlier attempt's value), then close with
+   both), then close with
    `gc.outcome=pass`.
 
 When any numbered step cannot complete, record `gc.publish_outcome=failed` and
 `gc.publish_error=<one line: the command and what it printed>` on your claimed
-step bead and the workflow root, set `gc.failure_class=hard` on your claimed
-step bead, and close with `gc.outcome=fail`. The same `gc.failure_class=hard`
-goes on the "Own root only" failure above. A build whose approved work is not
-on the remote is never closed `pass`.
+step bead and the workflow root, and close with `gc.outcome=fail`. A build whose
+approved work is not on the remote is never closed `pass`.
 
 After you close `pass`, a gate (`publish-own-branch.sh`) reads your claimed
 step and the workflow root. It fails when the step carries no
@@ -105,19 +103,19 @@ step and the workflow root. It fails when the step carries no
   `gc.publish_head` and `gc.pr` as your claimed step;
 - with one implementation worktree, `gc.publish_head` is that worktree's HEAD
   (a detached worktree pushed with `git push origin HEAD:refs/heads/<branch>`
-  is fine); with several, it carries every member's commits;
+  is fine); with several, it carries every member's commits (as an ancestor, a
+  clean pick, or a pick dropped as empty);
 - every worktree recorded in step 1 is still on disk;
 - `refs/remotes/origin/<branch>` in the worktree equals `gc.publish_head`. A
   `git push origin <branch>` sets it; after any other push run
   `git fetch origin <branch>`.
 
-When it fails you get one more attempt. Its message is in `gc.attempt_log` on
-the check loop's control bead (the bead that depends on your claimed step), and
-most often means the record names another workflow's branch. Start again from
-your claimed step's `gc.root_bead_id` and record this root's own branch, head
-and PR.
-A failure you record yourself is final (`gc.failure_class=hard` stops the
-retry), so a refused publish is never run twice.
+The gate runs once and there is no second attempt: when it fails, the publish
+step fails with its message in `gc.attempt_log` on the check loop's control bead
+(the bead that depends on your claimed step), and the Mayor reads it. So make
+the record right the first time: read `gc.root_bead_id` from your claimed step
+and record this root's own branch, head and PR. A pick whose conflict you
+resolved by hand cannot be verified by the gate; say so in the close reason.
 
 For build-basic, a finalized result can be an approved source anchor/worktree.
 Do not mark publish failed or downgrade the workflow merely because the launcher

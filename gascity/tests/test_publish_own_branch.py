@@ -19,7 +19,6 @@ import unittest
 
 GASCITY = pathlib.Path(__file__).resolve().parents[1]
 FORMULA = GASCITY / "formulas/build-basic.formula.toml"
-PUBLISH_MD = GASCITY / "assets/workflows/build-basic/publish.md"
 
 FAKE_GC = (
     "#!/usr/bin/env bash\n"
@@ -315,12 +314,27 @@ class PublishOwnBranchTests(unittest.TestCase):
         result = self.run_gate(meta, {"m1": str(mine)})
         self.assertEqual(result.returncode, 1, result.stdout)
 
-    def test_a_failure_the_publisher_records_is_final(self) -> None:
-        # An iteration closed gc.outcome=fail is retried by the check loop unless
-        # it carries gc.failure_class=hard; a refused publish must not run twice.
-        text = " ".join(PUBLISH_MD.read_text(encoding="utf-8").split())
-        self.assertIn("set `gc.failure_class=hard` on your claimed step bead, and close with `gc.outcome=fail`", text)
-        self.assertEqual(publish_step()["check"]["max_attempts"], 2)
+    def test_the_gate_runs_once(self) -> None:
+        # A second attempt would rerun a step that pushes and opens a PR.
+        self.assertEqual(publish_step()["check"]["max_attempts"], 1)
+
+    def test_a_hand_resolved_pick_fails_and_says_why(self) -> None:
+        # Complexity check on PR 28: matching by commit subject was dropped, so a pick whose
+        # conflict was resolved by hand is reported, not guessed at.
+        one = self.repo.worktree("task/one", {"f.txt": "one\n"})
+        two = self.repo.worktree("task/two", {"f.txt": "two\n"})
+        asm = self.tmp / "wt-asm"
+        git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/assembled", str(asm), "trunk")
+        git(asm, "cherry-pick", "trunk..task/one")
+        (asm / "f.txt").write_text("one\ntwo\n", encoding="utf-8")
+        git(asm, "add", "-A")
+        git(asm, "commit", "-q", "-m", "task/two: add f.txt")
+        head = self.repo.head(asm)
+        git(self.repo.main, "worktree", "remove", "--force", str(asm))
+        result = self.run_gate(self.published("build-basic/assembled", head), {"m1": str(one), "m2": str(two)})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("resolved by hand", result.stderr)
+        self.assertIn("task/two", result.stderr)
 
 
 if __name__ == "__main__":
