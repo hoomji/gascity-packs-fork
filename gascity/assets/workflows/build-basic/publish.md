@@ -89,8 +89,20 @@ git -C "$WORKTREE" diff --cached --quiet || git -C "$WORKTREE" commit -m "<what 
 
 When any numbered step cannot complete, record `gc.publish_outcome=failed` and
 `gc.publish_error=<one line: the command and what it printed>` on your claimed
-step bead and the workflow root, and close with `gc.outcome=fail`. A build whose
-approved work is not on the remote is never closed `pass`.
+step bead and the workflow root, set `gc.failure_class=hard` on your claimed
+step bead, and close with `gc.outcome=fail`. The same `gc.failure_class=hard`
+goes on the "Own root only" failure above. A build whose approved work is not
+on the remote is never closed `pass`.
+
+After you close `pass`, a gate (`publish-own-branch.sh`) reads the workflow
+root: a `published` result passes only when `gc.publish_branch` at
+`gc.publish_head` is the checked-out branch and HEAD of one of the
+implementation worktrees from step 1, or an assembled branch that carries every
+member's commits. When it fails you get one more attempt with its message: it
+means the record names another workflow's branch. Start again from your claimed
+step's `gc.root_bead_id` and record this root's own branch, head and PR.
+A failure you record yourself is final (`gc.failure_class=hard` stops the
+retry), so a refused publish is never run twice.
 
 For build-basic, a finalized result can be an approved source anchor/worktree.
 Do not mark publish failed or downgrade the workflow merely because the launcher
