@@ -81,7 +81,14 @@ class PublishOwnBranchTests(unittest.TestCase):
         self.tmp = pathlib.Path(self._td.name)
         self.repo = Repo(self.tmp)
 
-    def run_gate(self, root_metadata: dict, members: dict[str, str | None]):
+    def run_gate(self, root_metadata: dict, members: dict[str, str | None], step=None, pushed=True, break_gc=False):
+        """Run the gate. The step carries the root's publish record unless `step` replaces it, and
+        origin/<branch> stands at the recorded head unless `pushed` is False."""
+        record = {k: v for k, v in root_metadata.items() if k.startswith("gc.publish_") or k == "gc.pr"}
+        step_metadata = {"gc.root_bead_id": "root", **(record if step is None else step)}
+        branch, head = step_metadata.get("gc.publish_branch"), step_metadata.get("gc.publish_head")
+        if pushed and branch and head and set(head) != {"0"}:
+            git(self.repo.main, "update-ref", f"refs/remotes/origin/{branch}", head)
         check = publish_step().get("check", {}).get("check", {})
         self.assertEqual(check.get("mode"), "exec", "publish step has no exec check")
         script = (FORMULA.parent / check["path"]).resolve()
@@ -89,7 +96,7 @@ class PublishOwnBranchTests(unittest.TestCase):
         (fake / "show").mkdir(parents=True, exist_ok=True)
         (fake / "convoy").mkdir(parents=True, exist_ok=True)
         beads = {
-            "step": {"id": "step", "metadata": {"gc.root_bead_id": "root"}},
+            "step": {"id": "step", "metadata": step_metadata},
             "root": {"id": "root", "metadata": root_metadata},
         }
         for member_id, work_dir in members.items():
@@ -102,7 +109,7 @@ class PublishOwnBranchTests(unittest.TestCase):
         bin_dir = self.tmp / "bin"
         bin_dir.mkdir(exist_ok=True)
         fake_gc = bin_dir / "gc"
-        fake_gc.write_text(FAKE_GC, encoding="utf-8")
+        fake_gc.write_text("#!/bin/sh\necho store down >&2\nexit 1\n" if break_gc else FAKE_GC, encoding="utf-8")
         fake_gc.chmod(0o755)
         env = {
             "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
@@ -167,18 +174,124 @@ class PublishOwnBranchTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
 
     def test_published_without_a_worktree_on_disk_fails(self) -> None:
-        result = self.run_gate(self.published("build-basic/mine", "0" * 40), {"m1": str(self.tmp / "gone"), "m2": None})
+        result = self.run_gate(self.published("build-basic/mine", "0" * 40), {"m1": None, "m2": None})
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("no implementation worktree", result.stderr)
 
     def test_noop_and_failed_publishes_pass_without_a_branch(self) -> None:
-        for outcome in ("noop", "failed", ""):
+        for outcome in ("noop", "failed"):
             with self.subTest(outcome=outcome):
-                meta = {"gc.build.implementation_convoy_id": "impl"}
-                if outcome:
-                    meta["gc.publish_outcome"] = outcome
+                meta = {"gc.build.implementation_convoy_id": "impl", "gc.publish_outcome": outcome}
                 result = self.run_gate(meta, {})
                 self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_step_with_no_record_fails_though_its_root_is_empty(self) -> None:
+        # Review F1: a publisher that wrote its record to another root leaves its own root empty.
+        result = self.run_gate({"gc.build.implementation_convoy_id": "impl"}, {})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("records no gc.publish_outcome", result.stderr)
+
+    def test_a_published_step_whose_root_holds_no_record_fails(self) -> None:
+        # Review F1: the step says published, the record itself went to another root.
+        mine = self.repo.worktree("build-basic/mine", {"a.txt": "a\n"})
+        step = self.published("build-basic/mine", self.repo.head(mine))
+        result = self.run_gate({"gc.build.implementation_convoy_id": "impl"}, {"m1": str(mine)}, step=step)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("went to another root", result.stderr)
+
+    def test_a_root_record_another_publisher_overwrote_fails(self) -> None:
+        # The 2026-12-17 shape seen from the step: own step record, the root names the other's.
+        mine = self.repo.worktree("build-basic/mine", {"a.txt": "a\n"})
+        other = self.repo.worktree("build-basic/other", {"b.txt": "b\n"})
+        step = self.published("build-basic/mine", self.repo.head(mine))
+        root = self.published("build-basic/other", self.repo.head(other))
+        result = self.run_gate(root, {"m1": str(mine)}, step=step)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gc.publish_branch differs", result.stderr)
+
+    def test_a_foreign_pr_on_the_root_fails(self) -> None:
+        # Review F8: own branch and head, another workflow's PR.
+        mine = self.repo.worktree("build-basic/mine", {"a.txt": "a\n"})
+        step = {**self.published("build-basic/mine", self.repo.head(mine)), "gc.pr": "https://example.invalid/pull/1"}
+        root = {**step, "gc.pr": "https://example.invalid/pull/2"}
+        result = self.run_gate(root, {"m1": str(mine)}, step=step)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("gc.pr differs", result.stderr)
+
+    def test_an_unpushed_own_branch_fails(self) -> None:
+        # Review F2: the record is right and nothing is on the remote.
+        mine = self.repo.worktree("build-basic/mine", {"a.txt": "a\n"})
+        meta = self.published("build-basic/mine", self.repo.head(mine))
+        result = self.run_gate(meta, {"m1": str(mine)}, pushed=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("not on the remote", result.stderr)
+
+    def test_a_remote_branch_behind_the_recorded_head_fails(self) -> None:
+        mine = self.repo.worktree("build-basic/mine", {"a.txt": "a\n"})
+        meta = self.published("build-basic/mine", self.repo.head(mine))
+        git(self.repo.main, "update-ref", "refs/remotes/origin/build-basic/mine", git(self.repo.main, "rev-parse", "trunk"))
+        result = self.run_gate(meta, {"m1": str(mine)}, pushed=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_a_branch_stacked_on_the_single_worktree_fails(self) -> None:
+        # Review F3: another root's story is stacked on this root's branch and so contains its head.
+        mine = self.repo.worktree("build-basic/mine", {"a.txt": "a\n"})
+        stacked = self.tmp / "wt-stacked"
+        git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/stacked", str(stacked), "build-basic/mine")
+        (stacked / "s.txt").write_text("s\n", encoding="utf-8")
+        git(stacked, "add", "-A")
+        git(stacked, "commit", "-q", "-m", "stacked story")
+        result = self.run_gate(self.published("build-basic/stacked", self.repo.head(stacked)), {"m1": str(mine)})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("another workflow", result.stderr)
+
+    def test_a_foreign_branch_fails_when_the_single_member_made_no_commit(self) -> None:
+        # Review F3: a member still at the base is an ancestor of every branch.
+        mine = self.repo.worktree("build-basic/mine", {})
+        other = self.repo.worktree("build-basic/other", {"b.txt": "b\n"})
+        result = self.run_gate(self.published("build-basic/other", self.repo.head(other)), {"m1": str(mine)})
+        self.assertEqual(result.returncode, 1, result.stdout)
+
+    def test_a_detached_single_worktree_at_its_branch_head_passes(self) -> None:
+        mine = self.repo.worktree("build-basic/mine", {"a.txt": "a\n"})
+        head = self.repo.head(mine)
+        git(mine, "checkout", "-q", "--detach")
+        result = self.run_gate(self.published("build-basic/mine", head), {"m1": str(mine)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_one_task_branch_of_two_fails(self) -> None:
+        # Review F4: publishing task/one alone leaves task/two's approved work out of the PR.
+        one = self.repo.worktree("task/one", {"one.txt": "1\n"})
+        two = self.repo.worktree("task/two", {"two.txt": "2\n"})
+        result = self.run_gate(self.published("task/one", self.repo.head(one)), {"m1": str(one), "m2": str(two)})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("task/two", result.stderr)
+
+    def test_assembled_branch_passes_when_a_redundant_pick_was_skipped(self) -> None:
+        # Review F6: task two's only change is already in task one, so its pick is empty and dropped.
+        one = self.repo.worktree("task/one", {"x.txt": "x\n", "y.txt": "y\n"})
+        two = self.repo.worktree("task/two", {"x.txt": "x\n"})
+        asm = self.tmp / "wt-asm"
+        git(self.repo.main, "worktree", "add", "-q", "-b", "build-basic/assembled", str(asm), "trunk")
+        git(asm, "cherry-pick", "trunk..task/one")
+        head = self.repo.head(asm)
+        git(self.repo.main, "worktree", "remove", "--force", str(asm))
+        result = self.run_gate(self.published("build-basic/assembled", head), {"m1": str(one), "m2": str(two)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_recorded_worktree_missing_from_disk_fails(self) -> None:
+        # Review F7: a skipped member's commits would never be checked.
+        one = self.repo.worktree("task/one", {"one.txt": "1\n"})
+        meta = self.published("task/one", self.repo.head(one))
+        result = self.run_gate(meta, {"m1": str(one), "m2": str(self.tmp / "gone")})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("is not on disk", result.stderr)
+
+    def test_a_failed_gc_read_gives_no_verdict(self) -> None:
+        # Review F5: gc reruns a gate that exits 75 without spending an attempt.
+        result = self.run_gate(self.published("build-basic/mine", "1" * 40), {}, pushed=False, break_gc=True)
+        self.assertEqual(result.returncode, 75, result.stdout)
+        self.assertIn("no verdict", result.stderr)
 
     def test_published_with_no_branch_recorded_fails(self) -> None:
         mine = self.repo.worktree("build-basic/mine", {"a.txt": "a\n"})

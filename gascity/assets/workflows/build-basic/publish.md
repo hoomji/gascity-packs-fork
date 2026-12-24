@@ -94,13 +94,25 @@ step bead, and close with `gc.outcome=fail`. The same `gc.failure_class=hard`
 goes on the "Own root only" failure above. A build whose approved work is not
 on the remote is never closed `pass`.
 
-After you close `pass`, a gate (`publish-own-branch.sh`) reads the workflow
-root: a `published` result passes only when `gc.publish_branch` at
-`gc.publish_head` is the checked-out branch and HEAD of one of the
-implementation worktrees from step 1, or an assembled branch that carries every
-member's commits. When it fails you get one more attempt with its message: it
-means the record names another workflow's branch. Start again from your claimed
-step's `gc.root_bead_id` and record this root's own branch, head and PR.
+After you close `pass`, a gate (`publish-own-branch.sh`) reads your claimed
+step and the workflow root. It fails when the step carries no
+`gc.publish_outcome`. A `published` result passes only when all of these hold:
+
+- the root carries the same `gc.publish_outcome`, `gc.publish_branch`,
+  `gc.publish_head` and `gc.pr` as your claimed step;
+- with one implementation worktree, `gc.publish_branch` at `gc.publish_head` is
+  that worktree's branch and HEAD; with several, it is a local branch that
+  carries every member's commits;
+- every worktree recorded in step 1 is still on disk;
+- `refs/remotes/origin/<branch>` in the worktree equals `gc.publish_head`. A
+  `git push origin <branch>` sets it; after any other push run
+  `git fetch origin <branch>`.
+
+When it fails you get one more attempt. Its message is in `gc.attempt_log` on
+the check loop's control bead (the bead that depends on your claimed step), and
+most often means the record names another workflow's branch. Start again from
+your claimed step's `gc.root_bead_id` and record this root's own branch, head
+and PR.
 A failure you record yourself is final (`gc.failure_class=hard` stops the
 retry), so a refused publish is never run twice.
 

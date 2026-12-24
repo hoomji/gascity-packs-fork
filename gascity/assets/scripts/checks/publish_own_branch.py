@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """Check that a published build-basic result names this root's own branch.
 
-Run by publish-own-branch.sh. Exit 0: nothing published, or the recorded
-branch and head belong to this root. Exit 1: one line on stderr saying why.
+Run by publish-own-branch.sh. Exit 0: the claimed step published nothing, or
+its record equals the root's and names this root's own pushed branch. Exit 1:
+one line on stderr saying why. Exit 75: gc or git could not be read, no verdict.
+
+Known limit: with several worktrees, a branch that carries every member's
+commits passes whoever made it, so a later branch stacked on the assembled one
+is not told apart from it.
 """
 from __future__ import annotations
 
@@ -12,6 +17,8 @@ import subprocess
 import sys
 
 CHILD_TIMEOUT = 60
+INFRA_EXIT = 75
+RECORD_KEYS = ("gc.publish_branch", "gc.publish_head", "gc.pr")
 
 
 def fail(message: str) -> "None":
@@ -19,23 +26,29 @@ def fail(message: str) -> "None":
     raise SystemExit(1)
 
 
+def no_verdict(message: str) -> "None":
+    """A read that could not be made says nothing about the publish: gc reruns the gate on 75."""
+    print(f"publish-own-branch: no verdict: {message}", file=sys.stderr)
+    raise SystemExit(INFRA_EXIT)
+
+
 def run(argv: list[str]) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(argv, text=True, capture_output=True, timeout=CHILD_TIMEOUT, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
-        fail(f"{' '.join(argv[:4])} timed out after {CHILD_TIMEOUT}s")
+        no_verdict(f"{' '.join(argv[:4])} timed out after {CHILD_TIMEOUT}s")
     except OSError as exc:
-        fail(f"{' '.join(argv[:4])} could not run: {exc}")
+        no_verdict(f"{' '.join(argv[:4])} could not run: {exc}")
 
 
 def gc_json(*args: str):
     proc = run(["gc", *args, "--json"])
     if proc.returncode != 0:
-        fail(f"gc {' '.join(args)} failed: {proc.stderr.strip()[-300:]}")
+        no_verdict(f"gc {' '.join(args)} failed: {proc.stderr.strip()[-300:]}")
     try:
         return json.loads(proc.stdout)
     except ValueError:
-        fail(f"gc {' '.join(args)} printed no JSON")
+        no_verdict(f"gc {' '.join(args)} printed no JSON")
 
 
 def metadata(bead_id: str) -> dict:
@@ -43,7 +56,7 @@ def metadata(bead_id: str) -> dict:
     if isinstance(data, list):
         data = data[0] if data else {}
     if not isinstance(data, dict) or data.get("error"):
-        fail(f"gc bd show {bead_id} returned no bead")
+        no_verdict(f"gc bd show {bead_id} returned no bead")
     found = data.get("metadata") or {}
     return found if isinstance(found, dict) else {}
 
@@ -58,12 +71,13 @@ def git(work_dir: str, *args: str) -> str | None:
     return proc.stdout.strip() if proc.returncode == 0 else None
 
 
-def member_subjects_carried(work_dir: str, member_head: str, publish_head: str) -> bool:
-    """True when every commit the member added is in publish_head, by patch or by subject.
+def member_carried(work_dir: str, member_head: str, publish_head: str) -> bool:
+    """True when every commit the member added is in publish_head.
 
     An assembled publish branch cherry-picks each task branch, so the member
-    commits are not ancestors of it. A clean pick is patch-equal; a pick whose
-    conflict was resolved keeps its subject line.
+    commits are not ancestors of it. A clean pick is patch-equal. A pick that
+    came out empty and was skipped changes nothing when merged again. A pick
+    whose conflict was resolved keeps its subject line.
     """
     base = git(work_dir, "merge-base", member_head, publish_head)
     if not base:
@@ -77,10 +91,14 @@ def member_subjects_carried(work_dir: str, member_head: str, publish_head: str) 
     if not missing:
         return True
     published = git(work_dir, "log", "--format=%s", f"{base}..{publish_head}")
-    if published is None:
+    publish_tree = git(work_dir, "rev-parse", f"{publish_head}^{{tree}}")
+    if published is None or not publish_tree:
         return False
     subjects = set(published.splitlines())
     for sha in missing:
+        merged = git(work_dir, "merge-tree", "--write-tree", f"--merge-base={sha}^", publish_head, sha)
+        if merged and merged.splitlines()[0] == publish_tree:
+            continue
         subject = git(work_dir, "log", "-1", "--format=%s", sha)
         if not subject or subject not in subjects:
             return False
@@ -91,18 +109,35 @@ def main() -> int:
     bead_id = os.environ.get("GC_BEAD_ID", "").strip()
     if not bead_id:
         fail("GC_BEAD_ID is required")
-    root_id = text(metadata(bead_id), "gc.root_bead_id") or bead_id
-    root = metadata(root_id)
+    step = metadata(bead_id)
+    root_id = text(step, "gc.root_bead_id") or bead_id
+    root = metadata(root_id) if root_id != bead_id else step
 
-    outcome = text(root, "gc.publish_outcome")
+    outcome = text(step, "gc.publish_outcome")
+    if not outcome:
+        fail(
+            f"claimed step {bead_id} records no gc.publish_outcome. Record the publish result on your claimed step "
+            f"and on its own root {root_id} (read gc.root_bead_id from the claimed step)"
+        )
     if outcome != "published":
-        # noop and failed publishes record no branch; a missing outcome is the
-        # publish prompt's to answer for, not this gate's.
+        # noop and failed publishes record no branch.
         return 0
-    branch = text(root, "gc.publish_branch")
-    head = text(root, "gc.publish_head")
+    branch = text(step, "gc.publish_branch")
+    head = text(step, "gc.publish_head")
     if not branch or not head:
-        fail(f"root {root_id} says published but gc.publish_branch or gc.publish_head is empty; record both from this root's own worktree")
+        fail(f"step {bead_id} says published but gc.publish_branch or gc.publish_head is empty; record both from this root's own worktree")
+    if text(root, "gc.publish_outcome") != "published":
+        fail(
+            f"step {bead_id} says published but its root {root_id} does not: the record went to another root. "
+            f"Record gc.publish_outcome, gc.publish_branch, gc.publish_head and gc.pr on root {root_id}"
+        )
+    for key in RECORD_KEYS:
+        if text(step, key) != text(root, key):
+            fail(
+                f"{key} differs between step {bead_id} ({text(step, key) or 'empty'}) and root {root_id} "
+                f"({text(root, key) or 'empty'}): another workflow wrote this root's record. Record this root's own "
+                "branch, head and PR on both"
+            )
 
     convoy_id = text(root, "gc.build.implementation_convoy_id") or text(root, "gc.input_convoy_id")
     if not convoy_id:
@@ -114,37 +149,55 @@ def main() -> int:
     worktrees: list[str] = []
     for member_id in member_ids:
         work_dir = text(metadata(member_id), "work_dir")
-        if work_dir and os.path.isdir(work_dir) and work_dir not in worktrees:
-            worktrees.append(work_dir)
-    if not worktrees:
-        fail(f"no implementation worktree of root {root_id} is on disk (convoy {convoy_id}), so the published branch {branch} cannot be tied to it")
-
-    seen: list[str] = []
-    heads: list[tuple[str, str]] = []
-    for work_dir in worktrees:
-        wt_branch = git(work_dir, "rev-parse", "--abbrev-ref", "HEAD") or ""
-        wt_head = git(work_dir, "rev-parse", "HEAD") or ""
-        if not wt_head:
+        if not work_dir or work_dir in worktrees:
             continue
-        if wt_branch == branch and wt_head == head:
-            return 0
-        seen.append(f"{wt_branch}@{wt_head[:12]}")
-        heads.append((work_dir, wt_head))
+        if not os.path.isdir(work_dir):
+            fail(f"implementation worktree {work_dir} of member {member_id} (root {root_id}) is not on disk, so its commits cannot be checked against {branch}")
+        worktrees.append(work_dir)
+    if not worktrees:
+        fail(f"no implementation worktree of root {root_id} is recorded (convoy {convoy_id}), so the published branch {branch} cannot be tied to it")
 
-    # Assembled case: no worktree stands on the publish branch, but the branch
-    # carries every member's commits.
-    if heads:
-        first = heads[0][0]
-        local = git(first, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
-        if local == head and all(member_subjects_carried(wd, wt_head, head) for wd, wt_head in heads):
-            return 0
-
-    fail(
+    heads: list[tuple[str, str, str]] = []
+    for work_dir in worktrees:
+        wt_branch = git(work_dir, "rev-parse", "--abbrev-ref", "HEAD")
+        wt_head = git(work_dir, "rev-parse", "HEAD")
+        if not wt_head or wt_branch is None:
+            fail(f"implementation worktree {work_dir} of root {root_id} has no readable HEAD")
+        heads.append((work_dir, wt_branch, wt_head))
+    seen = ", ".join(f"{b}@{h[:12]}" for _, b, h in heads)
+    first = heads[0][0]
+    not_own = (
         f"published branch {branch}@{head[:12]} is not a branch of root {root_id}'s implementation worktrees "
-        f"({', '.join(seen) or 'none readable'}); it belongs to another workflow. Re-read gc.root_bead_id from "
-        "your claimed step, publish from this root's own worktree and record its branch, head and PR"
+        f"({seen}); it belongs to another workflow. Re-read gc.root_bead_id from your claimed step, publish from "
+        "this root's own worktree and record its branch, head and PR"
     )
-    return 1
+
+    local = git(first, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}")
+    if local != head:
+        fail(not_own)
+    if len(heads) == 1:
+        # One worktree: its branch is the publish branch. A detached worktree
+        # counts when the local branch still stands at its HEAD.
+        _, wt_branch, wt_head = heads[0]
+        if wt_head != head or wt_branch not in (branch, "HEAD"):
+            fail(not_own)
+    else:
+        missing = [f"{b}@{h[:12]}" for wd, b, h in heads if h != head and not member_carried(wd, h, head)]
+        if missing:
+            fail(
+                f"published branch {branch}@{head[:12]} does not carry the commits of {', '.join(missing)} "
+                f"(root {root_id}). Assemble every implementation worktree onto one publish branch, or it belongs "
+                "to another workflow: re-read gc.root_bead_id from your claimed step"
+            )
+
+    remote = git(first, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}^{{commit}}")
+    if remote != head:
+        fail(
+            f"origin/{branch} is at {(remote or 'no ref')[:12]} here, not the recorded head {head[:12]}: the approved "
+            f"work is not on the remote. Run git push origin {branch} (or git fetch origin {branch} when it is "
+            "already pushed), confirm git ls-remote, then record the result again"
+        )
+    return 0
 
 
 if __name__ == "__main__":
