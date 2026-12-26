@@ -38,7 +38,9 @@ class BuildArtifact:
     coverage: list[dict[str, Any]]
 
 
-def validate_artifact_text(text: str, *, expected_schema: str = "") -> BuildArtifact:
+def validate_artifact_text(
+    text: str, *, expected_schema: str = "", subject_beads: tuple[str, ...] = ()
+) -> BuildArtifact:
     schema_id, front_matter, body = parse_front_matter(text)
     if expected_schema and schema_id != expected_schema:
         raise ValidationError(f"schema must be {expected_schema!r}, got {schema_id!r}")
@@ -49,6 +51,7 @@ def validate_artifact_text(text: str, *, expected_schema: str = "") -> BuildArti
     validate_review_verdict(schema_id, front_matter)
     trace = validate_trace(front_matter)
     upstream = validate_upstream(trace)
+    validate_subject(upstream, subject_beads)
     coverage = validate_coverage(trace, schema)
     validate_coverage_completeness(upstream, coverage)
     validate_markdown_coverage(body, coverage)
@@ -196,6 +199,26 @@ def validate_upstream(trace: dict[str, Any]) -> list[dict[str, Any]]:
     return upstream
 
 
+def validate_subject(upstream: list[dict[str, Any]], subject_beads: tuple[str, ...]) -> None:
+    """The artifact must trace to the work it was launched on.
+
+    A stage that reads a routing variable (implementation_target) as its
+    subject writes a schema-valid artifact about the wrong work. The caller
+    names the input convoy and its members; one of them must be an upstream.
+    """
+    wanted = [bead for bead in subject_beads if bead]
+    if not wanted:
+        return
+    cited = {entry.get("path") for entry in upstream}
+    if any(f"beads/{bead}" in cited for bead in wanted):
+        return
+    raise ValidationError(
+        "trace.upstream must cite the workflow's input bead as `path: beads/<id>` "
+        f"(one of: {', '.join(wanted)}); write the artifact from that bead, "
+        "implementation_target is a routing address and not the subject"
+    )
+
+
 def validate_coverage_completeness(upstream: list[dict[str, Any]], coverage: list[dict[str, Any]]) -> None:
     covered_ids = {str(entry["id"]) for entry in coverage}
     missing = [
@@ -327,13 +350,23 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Validate a gc build artifact")
     parser.add_argument("--schema", required=True, help="Expected schema id")
     parser.add_argument("--path", required=True, type=Path, help="Artifact markdown path")
+    parser.add_argument(
+        "--subject-bead",
+        action="append",
+        default=[],
+        help="Input bead id the artifact must cite in trace.upstream as beads/<id>; repeat to accept any one of several",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
     try:
-        artifact = validate_artifact_text(args.path.read_text(encoding="utf-8"), expected_schema=args.schema)
+        artifact = validate_artifact_text(
+            args.path.read_text(encoding="utf-8"),
+            expected_schema=args.schema,
+            subject_beads=tuple(args.subject_bead),
+        )
     except CLI_ERROR_TYPES as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

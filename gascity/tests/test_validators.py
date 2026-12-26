@@ -455,6 +455,41 @@ trace:
         with self.assertRaisesRegex(build_artifact_validator.ValidationError, "GC-METH-099"):
             build_artifact_validator.validate_artifact_text(missing, expected_schema="gc.build.requirements.v1")
 
+    def test_build_artifact_subject_bead_must_be_an_upstream(self) -> None:
+        text = self.valid_artifact()
+        cited = text.replace("path: requirements.after.md", "path: beads/hc-work")
+
+        build_artifact_validator.validate_artifact_text(text, expected_schema="gc.build.requirements.v1")
+        build_artifact_validator.validate_artifact_text(
+            cited, expected_schema="gc.build.requirements.v1", subject_beads=("hc-convoy", "hc-work")
+        )
+        with self.assertRaisesRegex(build_artifact_validator.ValidationError, "one of: hc-convoy, hc-work"):
+            build_artifact_validator.validate_artifact_text(
+                text, expected_schema="gc.build.requirements.v1", subject_beads=("hc-convoy", "hc-work")
+            )
+        # A bead named only in prose, or as a longer id, is not a citation.
+        with self.assertRaisesRegex(build_artifact_validator.ValidationError, "must cite"):
+            build_artifact_validator.validate_artifact_text(
+                cited.replace("beads/hc-work", "beads/hc-work2") + "\nSee hc-work.\n",
+                expected_schema="gc.build.requirements.v1",
+                subject_beads=("hc-work",),
+            )
+
+    def test_build_artifact_cli_passes_subject_beads_through(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            report = pathlib.Path(tmp) / "requirements.md"
+            report.write_text(self.valid_artifact(), encoding="utf-8")
+            args = ["--schema", "gc.build.requirements.v1", "--path", str(report)]
+            stderr = io.StringIO()
+
+            with redirect_stderr(stderr), redirect_stdout(io.StringIO()):
+                plain = build_artifact_validator.main(args)
+                refused = build_artifact_validator.main(args + ["--subject-bead", "hc-work"])
+
+            self.assertEqual(plain, 0)
+            self.assertEqual(refused, 1)
+            self.assertIn("beads/<id>", stderr.getvalue())
+
     def test_build_artifact_cli_reports_errors_without_traceback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             report = pathlib.Path(tmp) / "requirements.md"

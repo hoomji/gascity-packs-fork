@@ -7,6 +7,10 @@ set -euo pipefail
 #   gc.build.artifact_schema    - expected schema id (e.g. gc.build.requirements.v1)
 #   gc.build.artifact_path_keys - comma-separated workflow-root metadata keys;
 #                                 the first non-empty value is the artifact path
+#   gc.build.artifact_subject   - optional; "input-convoy" makes the artifact
+#                                 cite the launch convoy or a bead it tracks in
+#                                 trace.upstream (a root launched with no convoy
+#                                 has no subject to check and skips this)
 #
 # The step bead (and the ralph control bead cloned from it) carries that
 # metadata, so this script reads $GC_BEAD_ID, resolves the workflow root via
@@ -158,7 +162,43 @@ for candidate in \
 done
 [ -n "$VALIDATOR" ] || fail "validate_build_artifact.py not found beside $SCRIPT_DIR or under GC_WORK_DIR"
 
-if OUTPUT="$(python3 "$VALIDATOR" --schema "$SCHEMA" --path "$ARTIFACT_PATH" 2>&1)"; then
+# A schema-valid artifact can still describe the wrong work: a stage that reads
+# gc.var.implementation_target (a routing address) as its subject passes every
+# shape check. Steps that opt in must trace to the launch convoy. gc.var.convoy_id
+# is the launch convoy for the whole run; gc.input_convoy_id is the fallback
+# because decompose repoints it at the implementation convoy later.
+SUBJECT_ARGS=()
+SUBJECT_MODE="$(metadata_value "$SHOW_JSON" "gc.build.artifact_subject")"
+if [ "$SUBJECT_MODE" = "input-convoy" ]; then
+  CONVOY_ID="$(metadata_value "$ROOT_JSON" "gc.var.convoy_id")"
+  [ -n "$CONVOY_ID" ] || CONVOY_ID="$(metadata_value "$ROOT_JSON" "gc.input_convoy_id")"
+  if [ -n "$CONVOY_ID" ]; then
+    CONVOY_JSON="$(gc bd show "$CONVOY_ID" --json 2>"$GC_ERR")" \
+      || fail "gc bd show $CONVOY_ID (input convoy) failed: $(tail -c 400 "$GC_ERR" | tr '\n' ' ')"
+    while IFS= read -r subject; do
+      [ -n "$subject" ] && SUBJECT_ARGS+=(--subject-bead "$subject")
+    done < <(printf '%s' "$CONVOY_JSON" | python3 -c '
+import json
+import sys
+
+convoy = sys.argv[1]
+print(convoy)
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(0)
+if isinstance(data, list):
+    data = data[0] if data else {}
+for dep in (data.get("dependencies") or []) if isinstance(data, dict) else []:
+    if isinstance(dep, dict) and dep.get("dependency_type") == "tracks" and isinstance(dep.get("id"), str):
+        print(dep["id"])
+' "$CONVOY_ID")
+  fi
+elif [ -n "$SUBJECT_MODE" ]; then
+  fail "step metadata gc.build.artifact_subject=$SUBJECT_MODE on $BEAD_ID is not a known mode (input-convoy)"
+fi
+
+if OUTPUT="$(python3 "$VALIDATOR" --schema "$SCHEMA" --path "$ARTIFACT_PATH" ${SUBJECT_ARGS[@]+"${SUBJECT_ARGS[@]}"} 2>&1)"; then
   echo "build artifact valid: schema=$SCHEMA path=$ARTIFACT_PATH"
   exit 0
 fi

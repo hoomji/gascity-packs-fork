@@ -5918,6 +5918,81 @@ description = "Override sink that writes the base triage report contract."
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("build artifact valid", result.stdout)
 
+    def _run_subject_check(self, artifact_text: str, root_metadata: str, convoy: str | None) -> subprocess.CompletedProcess:
+        with tempfile.TemporaryDirectory() as artifact_dir:
+            artifact = pathlib.Path(artifact_dir) / "requirements.md"
+            artifact.write_text(artifact_text, encoding="utf-8")
+            control = (
+                '[{"id": "loop", "metadata": {'
+                '"gc.root_bead_id": "root", '
+                '"gc.build.artifact_schema": "gc.build.requirements.v1", '
+                '"gc.build.artifact_subject": "input-convoy", '
+                '"gc.build.artifact_path_keys": "gc.build.requirements_path"}}]'
+            )
+            root_bead = (
+                '[{"id": "root", "metadata": {'
+                f'"gc.build.requirements_path": "{artifact}"{root_metadata}'
+                "}}]"
+            )
+            beads = {"loop": control, "root": root_bead}
+            if convoy is not None:
+                beads["hc-convoy"] = convoy
+            return self._run_build_artifact_check(beads, "loop")
+
+    TRACKING_CONVOY = (
+        '[{"id": "hc-convoy", "dependencies": ['
+        '{"id": "hc-work", "dependency_type": "tracks"}, '
+        '{"id": "hc-other", "dependency_type": "blocks"}]}]'
+    )
+
+    def test_build_artifact_check_fails_requirements_that_do_not_cite_the_input_bead(self) -> None:
+        # hc-y526n1p: the artifact traced only to the workflow root and wrote up
+        # gc.var.implementation_target; every shape check passed.
+        wrong_subject = self._valid_requirements_artifact().replace(
+            "path: request.md", "path: beads/root"
+        ).replace("hash: sha256:" + "a" * 64, "hash: bead:root")
+        self.assertIn("path: beads/root", wrong_subject)
+
+        result = self._run_subject_check(
+            wrong_subject, ', "gc.var.convoy_id": "hc-convoy", "gc.var.implementation_target": "difficulty.rung-router"', self.TRACKING_CONVOY
+        )
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("must cite the workflow's input bead", result.stderr)
+        self.assertIn("hc-convoy, hc-work", result.stderr)
+        self.assertNotIn("hc-other", result.stderr)
+
+    def test_build_artifact_check_passes_requirements_citing_a_tracked_bead_or_the_convoy(self) -> None:
+        base = self._valid_requirements_artifact()
+        for cited, root_key in (("hc-work", "gc.var.convoy_id"), ("hc-convoy", "gc.input_convoy_id")):
+            with self.subTest(cited=cited, root_key=root_key):
+                text = base.replace("path: request.md", f"path: beads/{cited}")
+                result = self._run_subject_check(text, f', "{root_key}": "hc-convoy"', self.TRACKING_CONVOY)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_build_artifact_check_skips_the_subject_rule_for_a_root_with_no_convoy(self) -> None:
+        result = self._run_subject_check(self._valid_requirements_artifact(), "", None)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_build_artifact_check_fails_when_the_input_convoy_cannot_be_read(self) -> None:
+        result = self._run_subject_check(
+            self._valid_requirements_artifact(), ', "gc.var.convoy_id": "hc-convoy"', None
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("gc bd show hc-convoy (input convoy) failed", result.stderr)
+
+    def test_only_build_basic_requirements_opts_in_to_the_subject_rule(self) -> None:
+        root = pathlib.Path(__file__).resolve().parents[1]
+        opted_in = []
+        for path in sorted((root / "formulas").glob("*.formula.toml")):
+            for step in tomllib.loads(path.read_text(encoding="utf-8")).get("steps", []):
+                if "gc.build.artifact_subject" in (step.get("metadata") or {}):
+                    opted_in.append((path.name, step["id"], step["metadata"]["gc.build.artifact_subject"]))
+
+        self.assertEqual(opted_in, [("build-basic.formula.toml", "requirements", "input-convoy")])
+
     def test_build_artifact_check_resolves_relative_path_from_rig_root(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tmp = pathlib.Path(td)

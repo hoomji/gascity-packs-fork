@@ -30,7 +30,7 @@ default = ""
 id = "requirements"
 title = "Generate requirements"
 needs = ["prepare"]
-metadata = { "gc.run_target" = "gc.requirements-planner", "gc.build.artifact_schema" = "gc.build.requirements.v1", "gc.build.artifact_path_keys" = "gc.build.requirements_path,gc.var.requirements_path" }
+metadata = { "gc.run_target" = "gc.requirements-planner", "gc.build.artifact_schema" = "gc.build.requirements.v1", "gc.build.artifact_path_keys" = "gc.build.requirements_path,gc.var.requirements_path", "gc.build.artifact_subject" = "input-convoy" }
 description_file = "../assets/workflows/build-basic/requirements.md"
 
 [steps.check]
