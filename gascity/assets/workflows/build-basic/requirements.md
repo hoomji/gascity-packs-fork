@@ -38,8 +38,22 @@ Trace front matter must use the validator shape exactly:
   Markdown coverage table.
 
 Use the same expectations as the `generate-requirements` stage in the GitHub
-issue fix workflow. Preserve the input target, normalize the artifact path, and
-make the acceptance criteria specific enough for plan review.
+issue fix workflow. Normalize the artifact path, and make the acceptance
+criteria specific enough for plan review.
+
+The subject of this artifact is the work bead the workflow was launched on, and
+nothing else. Find it from the workflow root: `gc.var.convoy_id` (fallback
+`gc.input_convoy_id`) names the input convoy, and
+`gc bd show "<convoy-id>" --json` lists the beads it tracks under
+`dependencies`. Read each tracked bead's title, description and comments, and
+write the requirements from them. `gc.var.implementation_target`,
+`gc.run_target` and `gc.routed_to` are routing addresses that say which agent
+runs a stage; they never describe the work, even when they read like a feature
+name. The first `trace.upstream` entry must be a tracked bead, as
+`path: beads/<bead-id>` and `hash: bead:<bead-id>`; the stage check fails an
+artifact whose upstream names neither the input convoy nor a bead it tracks. A
+workflow root with no input convoy takes its subject from the root bead's own
+description.
 
 Keep the artifact approachable for a first factory run. Include the required
 schema sections:
